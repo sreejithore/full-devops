@@ -7,6 +7,7 @@ services:
       - "8000:8000"
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL_NAME=${GEMINI_MODEL_NAME:-gemini-3.5-flash-lite}
       - S3_BUCKET=${S3_BUCKET:-}
       - AWS_REGION=${AWS_REGION:-ap-south-1}
     volumes:
@@ -29,7 +30,8 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v2.53.0
+    image: prom/prometheus:latest
+    pull_policy: if_not_present
     container_name: medinsight-prometheus
     ports:
       - "9090:9090"
@@ -41,7 +43,8 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.1.0
+    image: grafana/grafana:latest
+    pull_policy: if_not_present
     container_name: medinsight-grafana
     ports:
       - "3001:3000"

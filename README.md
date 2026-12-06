@@ -5,7 +5,7 @@ AI-powered Medical Report Assistant built with a **Node.js UI & API Gateway**, *
 ## Architecture
 
 - **`frontend-node/`**: Node.js (Express + vanilla SPA) dark-themed MedInsight UI, PDF upload via `multer`, AWS S3 storage (`@aws-sdk/client-s3`), and Prometheus `/metrics` (`prom-client`).
-- **`rag-service/`**: Python FastAPI service with PyMuPDF chunking, ONNX `multi-qa-MiniLM-L6-cos-v1` embeddings (zero PyTorch bloat), FAISS `IndexFlatIP`, cosine deduplication, Gemini `2.5-flash` Q&A, S3 index caching (`boto3`), and `/metrics`.
+- **`rag-service/`**: Python FastAPI service with PyMuPDF chunking, ONNX `multi-qa-MiniLM-L6-cos-v1` embeddings (zero PyTorch bloat), FAISS `IndexFlatIP`, cosine deduplication, Gemini `3.5-flash-lite` Q&A, S3 index caching (`boto3`), and `/metrics`.
 - **`k8s/`**: Kubernetes manifests (`Deployment`, `Service`, `PVC`, `HPA`, `Ingress`, `ConfigMap`) compatible with AWS `k3s` (Traefik) and local Minikube.
 - **`monitoring/`**: Lightweight Prometheus + Grafana manifests with a pre-provisioned MedInsight dashboard.
 - **`terraform/`**: Provisions AWS Free Tier EC2 (`k3s` + 2 GB swap), private S3 bucket, IAM Role/Instance Profile, SSM secret injection, and optional Nagios EC2 (`enable_nagios = true`).

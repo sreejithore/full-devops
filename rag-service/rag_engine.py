@@ -25,7 +25,7 @@ from tokenizers import Tokenizer
 load_dotenv()
 
 EMBED_MODEL_ID = os.getenv("EMBED_MODEL_NAME", "sentence-transformers/multi-qa-MiniLM-L6-cos-v1")
-GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "gemini-2.5-flash")
+GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "gemini-3.5-flash-lite")
 MAX_CACHED_DOCS = int(os.getenv("MAX_CACHED_DOCS", "5"))
 
 
