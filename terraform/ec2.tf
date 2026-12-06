@@ -92,7 +92,7 @@ resource "aws_instance" "k3s_server" {
     rm -rf /tmp/aws /tmp/awscliv2.zip
 
     # 3. Install lightweight Kubernetes (k3s) with built-in Traefik Ingress
-    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode=644" sh -
+    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --disable=servicelb --write-kubeconfig-mode=644" sh -
 
     # Wait for k3s node readiness
     until kubectl get nodes | grep -q " Ready"; do

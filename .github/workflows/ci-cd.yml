@@ -124,19 +124,30 @@ jobs:
 
             sed -i "s|REPLACE_GITHUB_OWNER|${OWNER}|g" k8s/deployment.yaml
 
+            # Wait for k3s API server to be responsive on 1GB RAM Free Tier EC2
+            for i in $(seq 1 12); do
+              if kubectl get nodes >/dev/null 2>&1; then
+                break
+              fi
+              echo "Waiting for k3s API server ($i/12)..."
+              sleep 5
+            done
+
             # Preserve Terraform-provisioned S3_BUCKET ConfigMap if already present
-            kubectl get configmap medinsight-config >/dev/null 2>&1 || kubectl apply -f k8s/configmap.yaml
+            if ! kubectl get configmap medinsight-config >/dev/null 2>&1; then
+              kubectl apply --validate=false -f k8s/configmap.yaml
+            fi
 
-            kubectl apply -f monitoring/prometheus-rbac.yaml
-            kubectl apply -f monitoring/prometheus-config.yaml
-            kubectl apply -f monitoring/prometheus-deploy.yaml
-            kubectl apply -f monitoring/grafana-deploy.yaml
+            kubectl apply --validate=false -f monitoring/prometheus-rbac.yaml
+            kubectl apply --validate=false -f monitoring/prometheus-config.yaml
+            kubectl apply --validate=false -f monitoring/prometheus-deploy.yaml
+            kubectl apply --validate=false -f monitoring/grafana-deploy.yaml
 
-            kubectl apply -f k8s/pvc.yaml
-            kubectl apply -f k8s/deployment.yaml
-            kubectl apply -f k8s/service.yaml
-            kubectl apply -f k8s/hpa.yaml
-            kubectl apply -f k8s/ingress.yaml
+            kubectl apply --validate=false -f k8s/pvc.yaml
+            kubectl apply --validate=false -f k8s/deployment.yaml
+            kubectl apply --validate=false -f k8s/service.yaml
+            kubectl apply --validate=false -f k8s/hpa.yaml
+            kubectl apply --validate=false -f k8s/ingress.yaml
 
             kubectl set image deployment/medinsight-frontend frontend-node=ghcr.io/${OWNER}/medinsight-frontend:${{ github.sha }}
             kubectl set image deployment/medinsight-rag rag-service=ghcr.io/${OWNER}/medinsight-rag:${{ github.sha }}

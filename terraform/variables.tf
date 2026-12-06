@@ -5,9 +5,9 @@ variable "aws_region" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type (t3.micro or t2.micro for AWS Free Tier)"
+  description = "EC2 instance type (t3.small 2GB RAM recommended for k3s + Prometheus + Grafana; t3.micro is 1GB RAM)"
   type        = string
-  default     = "t3.micro"
+  default     = "t3.small"
 }
 
 variable "key_name" {
