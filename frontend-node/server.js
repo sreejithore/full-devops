@@ -3,7 +3,12 @@ const path = require("path");
 const express = require("express");
 const multer = require("multer");
 const client = require("prom-client");
-const { S3Client, PutObjectCommand, ListObjectsV2Command } = require("@aws-sdk/client-s3");
+const {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+} = require("@aws-sdk/client-s3");
 
 function createMetricsRegistry() {
   const register = new client.Registry();
@@ -40,6 +45,10 @@ function createMetricsRegistry() {
   return { register, httpRequestsTotal, pdfUploadsTotal, chatQueriesTotal, requestDuration };
 }
 
+function sanitizeDocId(docId) {
+  return String(docId || "").replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
 function createApp(options = {}) {
   const ragServiceUrl = (options.ragServiceUrl || process.env.RAG_SERVICE_URL || "http://localhost:8000").replace(/\/$/, "");
   const s3Bucket = (options.s3Bucket ?? process.env.S3_BUCKET ?? "").trim();
@@ -50,7 +59,48 @@ function createApp(options = {}) {
     options.s3Client || (s3Bucket ? new S3Client({ region: awsRegion }) : null);
 
   const localReports = [];
+  const localPdfBuffers = new Map();
+  const localChats = new Map();
   const metrics = createMetricsRegistry();
+
+  async function readChatHistory(docId) {
+    const safeId = sanitizeDocId(docId);
+    if (!safeId) return [];
+
+    if (s3Client && s3Bucket) {
+      try {
+        const res = await s3Client.send(
+          new GetObjectCommand({ Bucket: s3Bucket, Key: `chats/${safeId}.json` })
+        );
+        const text = await res.Body.transformToString("utf-8");
+        const parsed = JSON.parse(text);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (err) {
+        if (err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404) {
+          return [];
+        }
+        return localChats.get(safeId) || [];
+      }
+    }
+    return localChats.get(safeId) || [];
+  }
+
+  async function saveChatHistory(docId, messages) {
+    const safeId = sanitizeDocId(docId);
+    if (!safeId) return;
+
+    localChats.set(safeId, messages);
+    if (s3Client && s3Bucket) {
+      await s3Client.send(
+        new PutObjectCommand({
+          Bucket: s3Bucket,
+          Key: `chats/${safeId}.json`,
+          Body: JSON.stringify(messages),
+          ContentType: "application/json",
+        })
+      );
+    }
+  }
 
   const app = express();
   app.use(express.json({ limit: "2mb" }));
@@ -122,6 +172,7 @@ function createApp(options = {}) {
         );
         const reports = (listed.Contents || [])
           .filter((item) => item.Key && item.Key.endsWith(".pdf"))
+          .sort((a, b) => new Date(b.LastModified || 0) - new Date(a.LastModified || 0))
           .map((item) => {
             const parts = item.Key.split("/");
             return {
@@ -139,6 +190,59 @@ function createApp(options = {}) {
     }
 
     return res.json({ reports: localReports });
+  });
+
+  app.get("/api/reports/:docId/chat", async (req, res) => {
+    const safeId = sanitizeDocId(req.params.docId);
+    if (!safeId) {
+      return res.status(400).json({ error: "Invalid document ID." });
+    }
+    try {
+      const messages = await readChatHistory(safeId);
+      return res.json({ doc_id: safeId, messages });
+    } catch (err) {
+      return res.status(500).json({ error: `Failed to load chat history: ${err.message}` });
+    }
+  });
+
+  app.get("/api/reports/:docId/pdf", async (req, res) => {
+    const safeId = sanitizeDocId(req.params.docId);
+    if (!safeId) {
+      return res.status(400).json({ error: "Invalid document ID." });
+    }
+    const disposition = req.query.download === "1" ? "attachment" : "inline";
+
+    if (s3Client && s3Bucket) {
+      try {
+        const listed = await s3Client.send(
+          new ListObjectsV2Command({ Bucket: s3Bucket, Prefix: `uploads/${safeId}/` })
+        );
+        const pdfObj = (listed.Contents || []).find((o) => o.Key && o.Key.endsWith(".pdf"));
+        if (!pdfObj) {
+          return res.status(404).json({ error: "PDF not found in S3 storage." });
+        }
+
+        const filename = path.basename(pdfObj.Key);
+        const obj = await s3Client.send(
+          new GetObjectCommand({ Bucket: s3Bucket, Key: pdfObj.Key })
+        );
+        const bytes = await obj.Body.transformToByteArray();
+
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `${disposition}; filename="${filename}"`);
+        return res.send(Buffer.from(bytes));
+      } catch (err) {
+        return res.status(500).json({ error: `Failed to retrieve PDF from S3: ${err.message}` });
+      }
+    }
+
+    const localEntry = localPdfBuffers.get(safeId);
+    if (!localEntry) {
+      return res.status(404).json({ error: "PDF not found in local memory." });
+    }
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `${disposition}; filename="${localEntry.filename}"`);
+    return res.send(localEntry.buffer);
   });
 
   app.post("/api/upload", upload.single("file"), async (req, res) => {
@@ -162,6 +266,11 @@ function createApp(options = {}) {
         );
         metrics.pdfUploadsTotal.inc({ storage: "s3" });
       } else {
+        localPdfBuffers.set(docId, { filename: safeName, buffer: req.file.buffer });
+        if (localPdfBuffers.size > 20) {
+          const oldestKey = localPdfBuffers.keys().next().value;
+          localPdfBuffers.delete(oldestKey);
+        }
         metrics.pdfUploadsTotal.inc({ storage: "memory" });
       }
 
@@ -202,8 +311,11 @@ function createApp(options = {}) {
   });
 
   app.post("/api/chat", async (req, res) => {
-    const { doc_id: docId, question } = req.body || {};
-    if (!docId || !question || !String(question).trim()) {
+    const { doc_id: rawDocId, question } = req.body || {};
+    const docId = sanitizeDocId(rawDocId);
+    const trimmedQuestion = String(question || "").trim();
+
+    if (!docId || !trimmedQuestion) {
       return res.status(400).json({ error: "Both doc_id and question are required." });
     }
 
@@ -211,7 +323,7 @@ function createApp(options = {}) {
       const ragRes = await fetchImpl(`${ragServiceUrl}/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ doc_id: docId, question: String(question).trim() }),
+        body: JSON.stringify({ doc_id: docId, question: trimmedQuestion }),
       });
 
       const ragBody = await ragRes.json();
@@ -219,6 +331,20 @@ function createApp(options = {}) {
         metrics.chatQueriesTotal.inc({ status: "error" });
         return res.status(ragRes.status).json({ error: ragBody.detail || "RAG query failed." });
       }
+
+      const existing = await readChatHistory(docId);
+      const now = new Date().toISOString();
+      const updated = [
+        ...existing,
+        { role: "user", content: trimmedQuestion, timestamp: now },
+        {
+          role: "assistant",
+          content: ragBody.answer,
+          sources: ragBody.sources || [],
+          timestamp: now,
+        },
+      ];
+      await saveChatHistory(docId, updated);
 
       metrics.chatQueriesTotal.inc({ status: "success" });
       return res.json(ragBody);

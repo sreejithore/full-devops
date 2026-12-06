@@ -351,10 +351,18 @@ html, body {
   height: 22px;
 }
 
+.dropzone-text {
+  width: 100%;
+  min-width: 0;
+}
+
 .dropzone-text strong {
   display: block;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dropzone-text span {
@@ -563,12 +571,47 @@ html, body {
   white-space: nowrap;
 }
 
+.active-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .active-doc-metrics {
   display: flex;
-  gap: 0.6rem;
+  gap: 0.5rem;
   font-size: 0.76rem;
   color: var(--muted);
   flex-wrap: wrap;
+}
+
+.action-link {
+  text-decoration: none;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  transition: all 0.2s;
+}
+
+.action-link:hover {
+  border-color: var(--border-accent);
+  color: var(--accent);
+}
+
+.action-link.primary {
+  background: rgba(0, 229, 255, 0.14);
+  border-color: var(--border-accent);
+  color: var(--accent);
+}
+
+.action-link.primary:hover {
+  background: rgba(0, 229, 255, 0.24);
 }
 
 .metric-chip {

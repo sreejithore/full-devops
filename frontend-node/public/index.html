@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MedInsight AI | Clinical Report Intelligence</title>
+  <title>MedInsight AI</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -15,7 +15,7 @@
   </div>
 
   <div class="app-shell">
-    <!-- Top Clinical Header -->
+    <!-- Clean Top Header -->
     <header class="topbar">
       <div class="topbar-brand">
         <div class="logo-ring">
@@ -23,32 +23,7 @@
             <path d="M22 12h-4l-3 9L9 3l-3 9H2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
-        <div>
-          <div class="brand-title-row">
-            <span class="brand-name">MedInsight AI</span>
-            <span class="version-pill">Clinical RAG v2.0</span>
-          </div>
-          <p class="brand-sub">ONNX Semantic Retrieval &amp; Gemini Clinical Synthesis</p>
-        </div>
-      </div>
-
-      <div class="telemetry-bar">
-        <div class="telemetry-pill" id="ragStatusPill" title="Python FastAPI + FAISS + ONNX Runtime">
-          <span class="pulse-dot" id="ragDot"></span>
-          <span id="ragStatusText">Connecting RAG...</span>
-        </div>
-        <div class="telemetry-pill" id="s3StatusPill" title="Cloud Object Storage">
-          <svg viewBox="0 0 24 24" class="pill-icon" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
-          </svg>
-          <span id="s3StatusText">Storage: Checking</span>
-        </div>
-        <div class="telemetry-pill model-pill" id="modelPill" title="Active LLM Engine">
-          <svg viewBox="0 0 24 24" class="pill-icon" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-          </svg>
-          <span id="modelText">gemini-3.5-flash-lite</span>
-        </div>
+        <span class="brand-name">MedInsight AI</span>
       </div>
     </header>
 
@@ -59,7 +34,7 @@
         <!-- Upload Card -->
         <section class="panel upload-panel">
           <div class="panel-header">
-            <h2>Report Ingestion</h2>
+            <h2>Report Upload</h2>
             <span class="micro-tag">PDF &le; 20MB</span>
           </div>
 
@@ -84,15 +59,15 @@
           <div id="pipelineProgress" class="pipeline-progress hidden">
             <div class="pipeline-step" data-step="1">
               <span class="step-dot"></span>
-              <span>Uploading to Gateway &amp; S3</span>
+              <span>Uploading Report</span>
             </div>
             <div class="pipeline-step" data-step="2">
               <span class="step-dot"></span>
-              <span>Chunking &amp; ONNX Embeddings</span>
+              <span>Extracting Clinical Text</span>
             </div>
             <div class="pipeline-step" data-step="3">
               <span class="step-dot"></span>
-              <span>Building FAISS Vector Index</span>
+              <span>Preparing Insights</span>
             </div>
           </div>
 
@@ -102,7 +77,7 @@
         <!-- Reports Library -->
         <section class="panel reports-panel">
           <div class="panel-header">
-            <h2>Indexed Reports</h2>
+            <h2>Saved Reports</h2>
             <button type="button" id="refreshReportsBtn" class="icon-btn" title="Refresh reports">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="23 4 23 10 17 10"/>
@@ -111,7 +86,7 @@
             </button>
           </div>
           <ul id="reportsList" class="reports-list">
-            <li class="empty-list">No reports indexed yet.</li>
+            <li class="empty-list">No reports uploaded yet.</li>
           </ul>
         </section>
 
@@ -137,7 +112,11 @@
             <span class="doc-badge">ACTIVE REPORT</span>
             <strong id="activeDocName">-</strong>
           </div>
-          <div class="active-doc-metrics" id="activeDocMetrics"></div>
+          <div class="active-doc-actions">
+            <div class="active-doc-metrics" id="activeDocMetrics"></div>
+            <a id="viewPdfLink" class="action-link" href="#" target="_blank" rel="noopener noreferrer">View PDF</a>
+            <a id="downloadPdfLink" class="action-link primary" href="#">Download</a>
+          </div>
         </div>
 
         <!-- Analysis Feed -->
@@ -159,17 +138,17 @@
               <div class="feature-card">
                 <div class="feature-icon">🔬</div>
                 <h3>Biomarker Parsing</h3>
-                <p>Sentence-safe chunking preserves lab values, units, and reference ranges intact.</p>
+                <p>Preserves lab values, units, and reference ranges intact across pages.</p>
               </div>
               <div class="feature-card">
                 <div class="feature-icon">⚡</div>
-                <h3>ONNX + FAISS Search</h3>
-                <p>Sub-second vector similarity retrieval with cosine redundancy filtering.</p>
+                <h3>Semantic Retrieval</h3>
+                <p>Instantly locates relevant clinical sections and filters duplicate context.</p>
               </div>
               <div class="feature-card">
                 <div class="feature-icon">📑</div>
-                <h3>Verifiable Citations</h3>
-                <p>Every clinical answer links directly to clickable source page excerpts.</p>
+                <h3>Saved History &amp; Citations</h3>
+                <p>Reopen past reports anytime with full conversation history and page excerpts.</p>
               </div>
             </div>
 

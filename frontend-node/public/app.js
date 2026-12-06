@@ -15,12 +15,8 @@ const refreshReportsBtn = document.getElementById("refreshReportsBtn");
 const activeDocBar = document.getElementById("activeDocBar");
 const activeDocName = document.getElementById("activeDocName");
 const activeDocMetrics = document.getElementById("activeDocMetrics");
-
-const ragStatusPill = document.getElementById("ragStatusPill");
-const ragDot = document.getElementById("ragDot");
-const ragStatusText = document.getElementById("ragStatusText");
-const s3StatusText = document.getElementById("s3StatusText");
-const modelText = document.getElementById("modelText");
+const viewPdfLink = document.getElementById("viewPdfLink");
+const downloadPdfLink = document.getElementById("downloadPdfLink");
 
 let activeDocId = null;
 const reportMetadataMap = new Map();
@@ -72,33 +68,12 @@ function applyInlineFormatting(text) {
     .replace(/\[(Source\s+)?Page\s+(\d+)\]/gi, '<span class="cite-inline">Page $2</span>');
 }
 
-async function refreshHealth() {
-  try {
-    const res = await fetch("/api/health");
-    const data = await res.json();
-    const ragOk = data.rag && data.rag.status === "ok";
-
-    ragStatusPill.className = `telemetry-pill ${ragOk ? "online" : "offline"}`;
-    ragDot.className = `pulse-dot ${ragOk ? "online" : "offline"}`;
-    ragStatusText.textContent = ragOk ? "ONNX + FAISS Ready" : "RAG Offline";
-
-    s3StatusText.textContent = data.s3Enabled ? "AWS S3 Active" : "Local Cache";
-    if (data.rag && data.rag.gemini_model) {
-      modelText.textContent = data.rag.gemini_model;
-    }
-  } catch {
-    ragStatusPill.className = "telemetry-pill offline";
-    ragDot.className = "pulse-dot offline";
-    ragStatusText.textContent = "Gateway Offline";
-  }
-}
-
-async function refreshReports() {
+async function refreshReports(autoRestore = false) {
   try {
     const res = await fetch("/api/reports");
     const { reports = [] } = await res.json();
     if (!reports.length) {
-      reportsList.innerHTML = '<li class="empty-list">No reports indexed yet.</li>';
+      reportsList.innerHTML = '<li class="empty-list">No reports uploaded yet.</li>';
       return;
     }
 
@@ -113,44 +88,78 @@ async function refreshReports() {
       btn.className = `report-item ${r.doc_id === activeDocId ? "active" : ""}`;
       btn.innerHTML = `
         <span class="report-name" title="${escapeHtml(r.filename)}">📄 ${escapeHtml(r.filename)}</span>
-        <span class="storage-tag">${escapeHtml(r.storage === "s3" ? "S3" : "LOCAL")}</span>
       `;
       btn.onclick = () => selectDocument(r.doc_id, r.filename);
       li.appendChild(btn);
       reportsList.appendChild(li);
     });
+
+    if (autoRestore && !activeDocId) {
+      const savedId = localStorage.getItem("medinsight_active_doc_id");
+      const match = reports.find((r) => r.doc_id === savedId);
+      if (match) {
+        await selectDocument(match.doc_id, match.filename);
+      }
+    }
   } catch {
     // Ignore transient list errors
   }
 }
 
-function selectDocument(docId, filename) {
+async function selectDocument(docId, filename) {
   activeDocId = docId;
-  dropzoneTitle.textContent = `Loaded: ${filename}`;
+  localStorage.setItem("medinsight_active_doc_id", docId);
+
+  dropzoneTitle.textContent = filename;
+  dropzoneTitle.title = filename;
   questionInput.disabled = false;
   questionInput.placeholder = `Ask clinical questions about ${filename}...`;
   sendBtn.disabled = false;
   quickPrompts.classList.remove("hidden");
 
-  // Update active doc bar
+  const encodedId = encodeURIComponent(docId);
+  viewPdfLink.href = `/api/reports/${encodedId}/pdf`;
+  downloadPdfLink.href = `/api/reports/${encodedId}/pdf?download=1`;
+
+  // Update active doc bar without storage/infra badges
   const meta = reportMetadataMap.get(docId) || {};
   activeDocName.textContent = filename;
   const chips = [];
   if (meta.total_pages) chips.push(`${meta.total_pages} page(s)`);
-  if (meta.total_chunks) chips.push(`${meta.total_chunks} chunks`);
-  if (meta.indexing_seconds !== undefined) chips.push(`${meta.indexing_seconds}s index`);
-  if (meta.storage) chips.push(meta.storage === "s3" ? "Stored in S3" : "Local Memory");
+  if (meta.total_chunks) chips.push(`${meta.total_chunks} sections`);
   activeDocMetrics.innerHTML = chips.map((c) => `<span class="metric-chip">${escapeHtml(c)}</span>`).join("");
   activeDocBar.classList.remove("hidden");
 
-  // Clear welcome stage and seed status insight
+  // Load saved conversation history from backend (S3 / local)
   chatMessages.innerHTML = "";
-  appendInsightCard(
-    `Report **${filename}** is indexed and ready for clinical analysis. Use the suggested queries below or ask your own question.`,
-    [],
-    false
-  );
-  refreshReports();
+  let loadedMessages = [];
+  try {
+    const res = await fetch(`/api/reports/${encodedId}/chat`);
+    if (res.ok) {
+      const data = await res.json();
+      loadedMessages = data.messages || [];
+    }
+  } catch {
+    loadedMessages = [];
+  }
+
+  if (loadedMessages.length > 0) {
+    loadedMessages.forEach((msg) => {
+      if (msg.role === "user") {
+        appendUserQuery(msg.content);
+      } else {
+        appendInsightCard(msg.content, msg.sources || [], false);
+      }
+    });
+  } else {
+    appendInsightCard(
+      `Report **${filename}** is ready for clinical analysis. Use the suggested queries below or ask your own question.`,
+      [],
+      false
+    );
+  }
+
+  refreshReports(false);
 }
 
 function appendUserQuery(question) {
@@ -173,7 +182,7 @@ function appendThinkingIndicator() {
   wrapper.innerHTML = `
     <div class="thinking-card">
       <div class="wave-bars"><span></span><span></span><span></span><span></span></div>
-      <span>Searching FAISS vectors &amp; synthesizing with Gemini...</span>
+      <span>Analyzing clinical report...</span>
     </div>
   `;
   chatMessages.appendChild(wrapper);
@@ -301,10 +310,10 @@ async function handlePdfUpload(file) {
     reportMetadataMap.set(data.doc_id, data);
 
     uploadStatus.className = "upload-banner";
-    uploadStatus.textContent = `Indexed ${data.total_chunks} chunks across ${data.total_pages} page(s) in ${data.indexing_seconds}s.`;
+    uploadStatus.textContent = `Report ready (${data.total_pages} page(s)).`;
     uploadStatus.classList.remove("hidden");
 
-    selectDocument(data.doc_id, data.filename);
+    await selectDocument(data.doc_id, data.filename);
   } catch (err) {
     clearTimeout(stepTimer1);
     clearTimeout(stepTimer2);
@@ -352,7 +361,7 @@ async function submitQuestion(question) {
 
 // Event Listeners
 heroUploadBtn.addEventListener("click", () => pdfInput.click());
-refreshReportsBtn.addEventListener("click", refreshReports);
+refreshReportsBtn.addEventListener("click", () => refreshReports(false));
 
 pdfInput.addEventListener("change", () => {
   handlePdfUpload(pdfInput.files[0]);
@@ -388,6 +397,4 @@ chatForm.addEventListener("submit", (e) => {
   submitQuestion(questionInput.value.trim());
 });
 
-refreshHealth();
-refreshReports();
-setInterval(refreshHealth, 15000);
+refreshReports(true);
