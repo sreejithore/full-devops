@@ -3,82 +3,230 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MedInsight AI | Medical Report Assistant</title>
+  <title>MedInsight AI | Clinical Report Intelligence</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-icon">🧬</div>
+  <!-- Ambient animated background -->
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-orb orb-1"></div>
+    <div class="bg-orb orb-2"></div>
+    <div class="bg-grid"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Clinical Header -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="logo-ring">
+          <svg viewBox="0 0 24 24" class="logo-svg" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
         <div>
-          <h2>MedInsight AI</h2>
-          <span class="badge" id="statusBadge">Checking system...</span>
+          <div class="brand-title-row">
+            <span class="brand-name">MedInsight AI</span>
+            <span class="version-pill">Clinical RAG v2.0</span>
+          </div>
+          <p class="brand-sub">ONNX Semantic Retrieval &amp; Gemini Clinical Synthesis</p>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Analysis Guidelines</h3>
-        <ul>
-          <li>Upload clear lab reports or clinical summaries (PDF).</li>
-          <li>Ask about specific biomarkers (e.g., <em>"Explain my Hemoglobin levels"</em>).</li>
-          <li>Responses cite exact PDF page numbers.</li>
-        </ul>
+      <div class="telemetry-bar">
+        <div class="telemetry-pill" id="ragStatusPill" title="Python FastAPI + FAISS + ONNX Runtime">
+          <span class="pulse-dot" id="ragDot"></span>
+          <span id="ragStatusText">Connecting RAG...</span>
+        </div>
+        <div class="telemetry-pill" id="s3StatusPill" title="Cloud Object Storage">
+          <svg viewBox="0 0 24 24" class="pill-icon" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+          </svg>
+          <span id="s3StatusText">Storage: Checking</span>
+        </div>
+        <div class="telemetry-pill model-pill" id="modelPill" title="Active LLM Engine">
+          <svg viewBox="0 0 24 24" class="pill-icon" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          <span id="modelText">gemini-3.5-flash-lite</span>
+        </div>
       </div>
+    </header>
 
-      <div class="card warning">
-        <strong>Disclaimer:</strong> This AI tool is for informational purposes only. Consult a healthcare professional for clinical decisions.
-      </div>
+    <!-- Main Split Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <!-- Upload Card -->
+        <section class="panel upload-panel">
+          <div class="panel-header">
+            <h2>Report Ingestion</h2>
+            <span class="micro-tag">PDF &le; 20MB</span>
+          </div>
 
-      <div class="card">
-        <h3>Recent Reports</h3>
-        <ul id="reportsList" class="reports-list">
-          <li class="muted">No reports uploaded yet.</li>
-        </ul>
-      </div>
-    </aside>
+          <label class="dropzone" id="dropzone" for="pdfInput">
+            <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden />
+            <div class="dropzone-scanline" aria-hidden="true"></div>
+            <div class="dropzone-icon-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="12" y1="18" x2="12" y2="12"/>
+                <polyline points="9 15 12 12 15 15"/>
+              </svg>
+            </div>
+            <div class="dropzone-text">
+              <strong id="dropzoneTitle">Drop Medical PDF Here</strong>
+              <span>or click to browse local report</span>
+            </div>
+          </label>
 
-    <main class="main">
-      <header class="header">
-        <h1>🧬 MedInsight Assistant</h1>
-        <p>AI-Powered Clinical Report Interpretation (Node.js + Python RAG + AWS)</p>
-      </header>
-
-      <section class="upload-section">
-        <label class="dropzone" for="pdfInput">
-          <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden />
-          <div class="dropzone-content">
-            <span class="dropzone-icon">📄</span>
-            <div>
-              <strong id="dropzoneTitle">Drop or select your Medical Report (PDF)</strong>
-              <p id="dropzoneMeta">Indexed securely with FAISS + MiniLM & stored on AWS S3 (when configured)</p>
+          <!-- Animated Multi-Step Pipeline Indicator -->
+          <div id="pipelineProgress" class="pipeline-progress hidden">
+            <div class="pipeline-step" data-step="1">
+              <span class="step-dot"></span>
+              <span>Uploading to Gateway &amp; S3</span>
+            </div>
+            <div class="pipeline-step" data-step="2">
+              <span class="step-dot"></span>
+              <span>Chunking &amp; ONNX Embeddings</span>
+            </div>
+            <div class="pipeline-step" data-step="3">
+              <span class="step-dot"></span>
+              <span>Building FAISS Vector Index</span>
             </div>
           </div>
-          <button type="button" id="uploadBtn" class="btn-primary">Choose PDF</button>
-        </label>
-        <div id="uploadStatus" class="upload-status hidden"></div>
-      </section>
 
-      <section class="chat-section">
-        <div id="chatMessages" class="chat-messages">
-          <div class="empty-state">
-            Please upload a medical report to begin the AI consultation.
+          <div id="uploadStatus" class="upload-banner hidden"></div>
+        </section>
+
+        <!-- Reports Library -->
+        <section class="panel reports-panel">
+          <div class="panel-header">
+            <h2>Indexed Reports</h2>
+            <button type="button" id="refreshReportsBtn" class="icon-btn" title="Refresh reports">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+            </button>
+          </div>
+          <ul id="reportsList" class="reports-list">
+            <li class="empty-list">No reports indexed yet.</li>
+          </ul>
+        </section>
+
+        <!-- Clinical Disclaimer -->
+        <section class="disclaimer-card">
+          <div class="disclaimer-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <span>Clinical Notice</span>
+          </div>
+          <p>Informational decision-support only. Always verify findings and lab thresholds with a licensed physician.</p>
+        </section>
+      </aside>
+
+      <!-- Main Analysis Stage -->
+      <main class="stage">
+        <!-- Active Document Context Strip -->
+        <div id="activeDocBar" class="active-doc-bar hidden">
+          <div class="active-doc-info">
+            <span class="doc-badge">ACTIVE REPORT</span>
+            <strong id="activeDocName">-</strong>
+          </div>
+          <div class="active-doc-metrics" id="activeDocMetrics"></div>
+        </div>
+
+        <!-- Analysis Feed -->
+        <div id="chatMessages" class="analysis-feed">
+          <!-- Hero Welcome State -->
+          <div class="welcome-stage" id="welcomeStage">
+            <div class="ecg-banner">
+              <svg viewBox="0 0 420 60" class="ecg-svg" fill="none">
+                <path class="ecg-track" d="M0 32 H120 L138 32 L148 16 L158 48 L172 6 L186 54 L198 28 L210 32 H420" />
+                <path class="ecg-pulse" d="M0 32 H120 L138 32 L148 16 L158 48 L172 6 L186 54 L198 28 L210 32 H420" />
+              </svg>
+            </div>
+            <h1>Clinical Document Intelligence</h1>
+            <p class="welcome-desc">
+              Upload any diagnostic lab report, discharge summary, or clinical pathology PDF to extract evidence-backed insights with exact page citations.
+            </p>
+
+            <div class="feature-grid">
+              <div class="feature-card">
+                <div class="feature-icon">🔬</div>
+                <h3>Biomarker Parsing</h3>
+                <p>Sentence-safe chunking preserves lab values, units, and reference ranges intact.</p>
+              </div>
+              <div class="feature-card">
+                <div class="feature-icon">⚡</div>
+                <h3>ONNX + FAISS Search</h3>
+                <p>Sub-second vector similarity retrieval with cosine redundancy filtering.</p>
+              </div>
+              <div class="feature-card">
+                <div class="feature-icon">📑</div>
+                <h3>Verifiable Citations</h3>
+                <p>Every clinical answer links directly to clickable source page excerpts.</p>
+              </div>
+            </div>
+
+            <button type="button" id="heroUploadBtn" class="btn-hero">
+              <span>Upload Medical Report (PDF)</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="5" y1="12" x2="19" y2="12"/>
+                <polyline points="12 5 19 12 12 19"/>
+              </svg>
+            </button>
           </div>
         </div>
 
-        <form id="chatForm" class="chat-form">
-          <input
-            type="text"
-            id="questionInput"
-            placeholder="Ask about lab values, symptoms, or medications mentioned..."
-            disabled
-            autocomplete="off"
-          />
-          <button type="submit" id="sendBtn" class="btn-primary" disabled>Ask</button>
-        </form>
-      </section>
-    </main>
+        <!-- Suggested Prompts + Input Bar -->
+        <div class="composer-dock">
+          <div id="quickPrompts" class="quick-prompts hidden">
+            <button type="button" class="prompt-chip" data-prompt="Summarize all abnormal lab values and key findings.">
+              Summarize abnormal values
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Explain the hemoglobin, WBC, and platelet counts mentioned.">
+              Explain blood markers
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="List any diagnoses, medications, or dosage instructions.">
+              Diagnoses &amp; medications
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="What follow-up tests or clinical recommendations are noted?">
+              Follow-up plan
+            </button>
+          </div>
+
+          <form id="chatForm" class="query-bar">
+            <div class="input-wrap">
+              <svg viewBox="0 0 24 24" class="input-icon" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input
+                type="text"
+                id="questionInput"
+                placeholder="Upload or select a medical report to ask clinical questions..."
+                disabled
+                autocomplete="off"
+              />
+            </div>
+            <button type="submit" id="sendBtn" class="btn-send" disabled>
+              <span>Analyze</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="22" y1="2" x2="11" y2="13"/>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              </svg>
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
   </div>
+
   <script src="/app.js"></script>
 </body>
 </html>
