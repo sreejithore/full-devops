@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedInsight AI | Medical Report Assistant</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">🧬</div>
+        <div>
+          <h2>MedInsight AI</h2>
+          <span class="badge" id="statusBadge">Checking system...</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Analysis Guidelines</h3>
+        <ul>
+          <li>Upload clear lab reports or clinical summaries (PDF).</li>
+          <li>Ask about specific biomarkers (e.g., <em>"Explain my Hemoglobin levels"</em>).</li>
+          <li>Responses cite exact PDF page numbers.</li>
+        </ul>
+      </div>
+
+      <div class="card warning">
+        <strong>Disclaimer:</strong> This AI tool is for informational purposes only. Consult a healthcare professional for clinical decisions.
+      </div>
+
+      <div class="card">
+        <h3>Recent Reports</h3>
+        <ul id="reportsList" class="reports-list">
+          <li class="muted">No reports uploaded yet.</li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="header">
+        <h1>🧬 MedInsight Assistant</h1>
+        <p>AI-Powered Clinical Report Interpretation (Node.js + Python RAG + AWS)</p>
+      </header>
+
+      <section class="upload-section">
+        <label class="dropzone" for="pdfInput">
+          <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden />
+          <div class="dropzone-content">
+            <span class="dropzone-icon">📄</span>
+            <div>
+              <strong id="dropzoneTitle">Drop or select your Medical Report (PDF)</strong>
+              <p id="dropzoneMeta">Indexed securely with FAISS + MiniLM & stored on AWS S3 (when configured)</p>
+            </div>
+          </div>
+          <button type="button" id="uploadBtn" class="btn-primary">Choose PDF</button>
+        </label>
+        <div id="uploadStatus" class="upload-status hidden"></div>
+      </section>
+
+      <section class="chat-section">
+        <div id="chatMessages" class="chat-messages">
+          <div class="empty-state">
+            Please upload a medical report to begin the AI consultation.
+          </div>
+        </div>
+
+        <form id="chatForm" class="chat-form">
+          <input
+            type="text"
+            id="questionInput"
+            placeholder="Ask about lab values, symptoms, or medications mentioned..."
+            disabled
+            autocomplete="off"
+          />
+          <button type="submit" id="sendBtn" class="btn-primary" disabled>Ask</button>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

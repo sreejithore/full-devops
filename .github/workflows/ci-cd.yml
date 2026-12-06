@@ -1,0 +1,146 @@
+name: MedInsight CI/CD Pipeline
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    name: Test Node.js UI & Python RAG
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend-node/package.json
+
+      - name: Install & test Node.js gateway
+        working-directory: frontend-node
+        run: |
+          npm install
+          npm test
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: rag-service/requirements.txt
+
+      - name: Install & test Python RAG service
+        working-directory: rag-service
+        run: |
+          pip install --no-cache-dir -r requirements.txt pytest httpx
+          pytest -v
+
+  build-and-push:
+    name: Build & Push Docker Images
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      owner_lower: ${{ steps.meta.outputs.owner_lower }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase owner
+        id: meta
+        run: echo "owner_lower=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push Node.js frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend-node
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner_lower }}/medinsight-frontend:latest
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner_lower }}/medinsight-frontend:${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Build & push Python RAG image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./rag-service
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner_lower }}/medinsight-rag:latest
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner_lower }}/medinsight-rag:${{ github.sha }}
+          cache-from: type=gha,scope=rag
+          cache-to: type=gha,mode=max,scope=rag
+
+  deploy:
+    name: Deploy to AWS EC2 k3s Cluster
+    needs: build-and-push
+    if: github.event_name != 'pull_request' && vars.ENABLE_AWS_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Copy Kubernetes & Monitoring manifests to EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "k8s/*,monitoring/*"
+          target: "/home/ubuntu/medinsight"
+
+      - name: Apply Kubernetes manifests & roll out new images
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            OWNER="${{ needs.build-and-push.outputs.owner_lower }}"
+            cd /home/ubuntu/medinsight
+
+            sed -i "s|REPLACE_GITHUB_OWNER|${OWNER}|g" k8s/deployment.yaml
+
+            # Preserve Terraform-provisioned S3_BUCKET ConfigMap if already present
+            kubectl get configmap medinsight-config >/dev/null 2>&1 || kubectl apply -f k8s/configmap.yaml
+
+            kubectl apply -f monitoring/prometheus-rbac.yaml
+            kubectl apply -f monitoring/prometheus-config.yaml
+            kubectl apply -f monitoring/prometheus-deploy.yaml
+            kubectl apply -f monitoring/grafana-deploy.yaml
+
+            kubectl apply -f k8s/pvc.yaml
+            kubectl apply -f k8s/deployment.yaml
+            kubectl apply -f k8s/service.yaml
+            kubectl apply -f k8s/hpa.yaml
+            kubectl apply -f k8s/ingress.yaml
+
+            kubectl set image deployment/medinsight-frontend frontend-node=ghcr.io/${OWNER}/medinsight-frontend:${{ github.sha }}
+            kubectl set image deployment/medinsight-rag rag-service=ghcr.io/${OWNER}/medinsight-rag:${{ github.sha }}
+
+            kubectl rollout status deployment/medinsight-frontend --timeout=180s
+            kubectl rollout status deployment/medinsight-rag --timeout=300s

@@ -1,0 +1,33 @@
+.venv/
+.venv_*/
+venv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend-node/node_modules/
+.env
+.env.*
+!.env.example
+.idea/
+*.log
+*.pdf
+*.pptx
+*.pem
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+.terraform.lock.hcl.backup
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+
+# OS & binaries
+.DS_Store
+Thumbs.db
+minikube-linux-amd64
+minikube.exe

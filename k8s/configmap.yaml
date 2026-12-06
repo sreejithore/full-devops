@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: medinsight-config
+data:
+  AWS_REGION: "ap-south-1"
+  S3_BUCKET: ""
+  RAG_SERVICE_URL: "http://medinsight-rag-service:8000"
+  PORT: "3000"
