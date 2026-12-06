@@ -23,8 +23,7 @@ variable "enable_nagios" {
 }
 
 variable "grafana_admin_password" {
-  description = "Initial Grafana admin password"
+  description = "Initial Grafana admin password (set via TF_VAR_grafana_admin_password or prompt)"
   type        = string
   sensitive   = true
-  default     = "MedInsightAdmin123!"
 }
