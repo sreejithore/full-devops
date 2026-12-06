@@ -35,8 +35,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: rag-service/requirements.txt
 
       - name: Install & test Python RAG service
         working-directory: rag-service
@@ -109,7 +107,7 @@ jobs:
           host: ${{ secrets.EC2_HOST }}
           username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
-          source: "k8s/*,monitoring/*"
+          source: "k8s,monitoring"
           target: "/home/ubuntu/medinsight"
 
       - name: Apply Kubernetes manifests & roll out new images
@@ -120,6 +118,7 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
             set -e
+            export KUBECONFIG=/home/ubuntu/.kube/config
             OWNER="${{ needs.build-and-push.outputs.owner_lower }}"
             cd /home/ubuntu/medinsight
 
