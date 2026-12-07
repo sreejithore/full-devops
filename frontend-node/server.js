@@ -7,6 +7,7 @@ const {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  DeleteObjectCommand,
   ListObjectsV2Command,
 } = require("@aws-sdk/client-s3");
 
@@ -156,6 +157,22 @@ function createApp(options = {}) {
     }
   }
 
+  async function deleteChatHistory(deviceId, docId) {
+    const safeDevice = sanitizeId(deviceId);
+    const safeDoc = sanitizeId(docId);
+    if (!safeDevice || !safeDoc) return;
+
+    localChats.delete(getDeviceKey(safeDevice, safeDoc));
+    if (s3Client && s3Bucket) {
+      await s3Client.send(
+        new DeleteObjectCommand({
+          Bucket: s3Bucket,
+          Key: `chats/${safeDevice}/${safeDoc}.json`,
+        })
+      );
+    }
+  }
+
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
@@ -279,6 +296,23 @@ function createApp(options = {}) {
       return res.json({ doc_id: safeDoc, messages });
     } catch (err) {
       return res.status(500).json({ error: `Failed to load chat history: ${err.message}` });
+    }
+  });
+
+  app.delete("/api/reports/:docId/chat", async (req, res) => {
+    const safeDoc = sanitizeId(req.params.docId);
+    if (!safeDoc) {
+      return res.status(400).json({ error: "Invalid document ID." });
+    }
+    try {
+      const owned = await verifyDeviceOwnsDoc(req.deviceId, safeDoc);
+      if (!owned) {
+        return res.status(404).json({ error: "Report not found for this device." });
+      }
+      await deleteChatHistory(req.deviceId, safeDoc);
+      return res.json({ deleted: true, doc_id: safeDoc });
+    } catch (err) {
+      return res.status(500).json({ error: `Failed to delete chat history: ${err.message}` });
     }
   });
 

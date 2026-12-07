@@ -113,6 +113,10 @@ test("Per-device isolation separates reports, PDFs, and chats across devices in 
           },
         };
       }
+      if (name === "DeleteObjectCommand") {
+        s3Store.delete(cmd.input.Key);
+        return {};
+      }
       throw new Error(`Unexpected S3 command: ${name}`);
     },
   };
@@ -180,6 +184,34 @@ test("Per-device isolation separates reports, PDFs, and chats across devices in 
       body: JSON.stringify({ doc_id: docA.doc_id, question: "Steal A?" }),
     });
     assert.equal(queryB.status, 404);
+
+    // Device B cannot delete Device A's chat history
+    const delB = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/chat`, {
+      method: "DELETE",
+      headers: { Cookie: cookieB },
+    });
+    assert.equal(delB.status, 404);
+
+    // Device A can delete its own chat history without deleting the PDF
+    const delA = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/chat`, {
+      method: "DELETE",
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(delA.status, 200);
+    const delAJson = await delA.json();
+    assert.equal(delAJson.deleted, true);
+
+    const historyAfterDel = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/chat`, {
+      headers: { Cookie: cookieA },
+    });
+    const historyAfterDelJson = await historyAfterDel.json();
+    assert.equal(historyAfterDelJson.messages.length, 0);
+
+    // PDF is still intact in S3 after clearing chat history
+    const pdfAfterDel = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/pdf`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(pdfAfterDel.status, 200);
   } finally {
     server.close();
   }

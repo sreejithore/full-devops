@@ -17,8 +17,11 @@ const activeDocName = document.getElementById("activeDocName");
 const activeDocMetrics = document.getElementById("activeDocMetrics");
 const viewPdfLink = document.getElementById("viewPdfLink");
 const downloadPdfLink = document.getElementById("downloadPdfLink");
+const clearChatBtn = document.getElementById("clearChatBtn");
 
 let activeDocId = null;
+let activeFilename = "";
+let clearConfirmTimer = null;
 const reportMetadataMap = new Map();
 
 function escapeHtml(str) {
@@ -108,6 +111,8 @@ async function refreshReports(autoRestore = false) {
 
 async function selectDocument(docId, filename) {
   activeDocId = docId;
+  activeFilename = filename;
+  resetClearChatState();
   localStorage.setItem("medinsight_active_doc_id", docId);
 
   dropzoneTitle.textContent = filename;
@@ -358,6 +363,53 @@ async function submitQuestion(question) {
     questionInput.focus();
   }
 }
+
+function resetClearChatState() {
+  if (clearConfirmTimer) {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+  }
+  clearChatBtn.classList.remove("confirming");
+  clearChatBtn.textContent = "Clear Chat";
+  clearChatBtn.disabled = false;
+}
+
+clearChatBtn.addEventListener("click", async () => {
+  if (!activeDocId) return;
+
+  if (!clearChatBtn.classList.contains("confirming")) {
+    clearChatBtn.classList.add("confirming");
+    clearChatBtn.textContent = "Confirm Clear?";
+    clearConfirmTimer = setTimeout(resetClearChatState, 4000);
+    return;
+  }
+
+  clearTimeout(clearConfirmTimer);
+  clearConfirmTimer = null;
+  clearChatBtn.disabled = true;
+  clearChatBtn.textContent = "Clearing...";
+
+  try {
+    const res = await fetch(`/api/reports/${encodeURIComponent(activeDocId)}/chat`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to clear chat history.");
+    }
+
+    chatMessages.innerHTML = "";
+    appendInsightCard(
+      `Chat history cleared for **${activeFilename}**. The report is still loaded — ask a new question anytime.`,
+      [],
+      false
+    );
+  } catch (err) {
+    appendInsightCard(err.message, [], true);
+  } finally {
+    resetClearChatState();
+  }
+});
 
 // Event Listeners
 heroUploadBtn.addEventListener("click", () => pdfInput.click());
