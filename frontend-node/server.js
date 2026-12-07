@@ -10,6 +10,9 @@ const {
   ListObjectsV2Command,
 } = require("@aws-sdk/client-s3");
 
+const DEVICE_COOKIE_NAME = "medinsight_device_id";
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function createMetricsRegistry() {
   const register = new client.Registry();
   client.collectDefaultMetrics({ register, prefix: "medinsight_node_" });
@@ -45,8 +48,25 @@ function createMetricsRegistry() {
   return { register, httpRequestsTotal, pdfUploadsTotal, chatQueriesTotal, requestDuration };
 }
 
-function sanitizeDocId(docId) {
-  return String(docId || "").replace(/[^a-zA-Z0-9_-]/g, "");
+function sanitizeId(value) {
+  return String(value || "").replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  for (const part of String(cookieHeader).split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
 }
 
 function createApp(options = {}) {
@@ -58,19 +78,52 @@ function createApp(options = {}) {
   const s3Client =
     options.s3Client || (s3Bucket ? new S3Client({ region: awsRegion }) : null);
 
-  const localReports = [];
+  const localReportsByDevice = new Map();
   const localPdfBuffers = new Map();
   const localChats = new Map();
   const metrics = createMetricsRegistry();
 
-  async function readChatHistory(docId) {
-    const safeId = sanitizeDocId(docId);
-    if (!safeId) return [];
+  function getDeviceKey(deviceId, docId) {
+    return `${deviceId}:${docId}`;
+  }
 
+  function toRagDocId(deviceId, docId) {
+    return `${deviceId}_${docId}`;
+  }
+
+  async function verifyDeviceOwnsDoc(deviceId, docId) {
+    const safeDevice = sanitizeId(deviceId);
+    const safeDoc = sanitizeId(docId);
+    if (!safeDevice || !safeDoc) return null;
+
+    if (s3Client && s3Bucket) {
+      const listed = await s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: s3Bucket,
+          Prefix: `uploads/${safeDevice}/${safeDoc}/`,
+          MaxKeys: 5,
+        })
+      );
+      const pdfObj = (listed.Contents || []).find((o) => o.Key && o.Key.endsWith(".pdf"));
+      return pdfObj ? pdfObj.Key : null;
+    }
+
+    const key = getDeviceKey(safeDevice, safeDoc);
+    if (localPdfBuffers.has(key)) return key;
+    const list = localReportsByDevice.get(safeDevice) || [];
+    return list.some((r) => r.doc_id === safeDoc) ? key : null;
+  }
+
+  async function readChatHistory(deviceId, docId) {
+    const safeDevice = sanitizeId(deviceId);
+    const safeDoc = sanitizeId(docId);
+    if (!safeDevice || !safeDoc) return [];
+
+    const cacheKey = getDeviceKey(safeDevice, safeDoc);
     if (s3Client && s3Bucket) {
       try {
         const res = await s3Client.send(
-          new GetObjectCommand({ Bucket: s3Bucket, Key: `chats/${safeId}.json` })
+          new GetObjectCommand({ Bucket: s3Bucket, Key: `chats/${safeDevice}/${safeDoc}.json` })
         );
         const text = await res.Body.transformToString("utf-8");
         const parsed = JSON.parse(text);
@@ -79,22 +132,23 @@ function createApp(options = {}) {
         if (err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404) {
           return [];
         }
-        return localChats.get(safeId) || [];
+        return localChats.get(cacheKey) || [];
       }
     }
-    return localChats.get(safeId) || [];
+    return localChats.get(cacheKey) || [];
   }
 
-  async function saveChatHistory(docId, messages) {
-    const safeId = sanitizeDocId(docId);
-    if (!safeId) return;
+  async function saveChatHistory(deviceId, docId, messages) {
+    const safeDevice = sanitizeId(deviceId);
+    const safeDoc = sanitizeId(docId);
+    if (!safeDevice || !safeDoc) return;
 
-    localChats.set(safeId, messages);
+    localChats.set(getDeviceKey(safeDevice, safeDoc), messages);
     if (s3Client && s3Bucket) {
       await s3Client.send(
         new PutObjectCommand({
           Bucket: s3Bucket,
-          Key: `chats/${safeId}.json`,
+          Key: `chats/${safeDevice}/${safeDoc}.json`,
           Body: JSON.stringify(messages),
           ContentType: "application/json",
         })
@@ -119,6 +173,24 @@ function createApp(options = {}) {
         status: String(res.statusCode),
       });
     });
+    next();
+  });
+
+  // Per-device session cookie middleware (skips probe/metrics endpoints)
+  app.use((req, res, next) => {
+    if (req.path === "/metrics" || req.path === "/api/health") {
+      return next();
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    let deviceId = cookies[DEVICE_COOKIE_NAME];
+    if (!deviceId || !UUID_REGEX.test(deviceId)) {
+      deviceId = crypto.randomUUID();
+      res.setHeader(
+        "Set-Cookie",
+        `${DEVICE_COOKIE_NAME}=${deviceId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`
+      );
+    }
+    req.deviceId = deviceId;
     next();
   });
 
@@ -164,11 +236,12 @@ function createApp(options = {}) {
     });
   });
 
-  app.get("/api/reports", async (_req, res) => {
+  app.get("/api/reports", async (req, res) => {
+    const deviceId = req.deviceId;
     if (s3Client && s3Bucket) {
       try {
         const listed = await s3Client.send(
-          new ListObjectsV2Command({ Bucket: s3Bucket, Prefix: "uploads/" })
+          new ListObjectsV2Command({ Bucket: s3Bucket, Prefix: `uploads/${deviceId}/` })
         );
         const reports = (listed.Contents || [])
           .filter((item) => item.Key && item.Key.endsWith(".pdf"))
@@ -176,8 +249,8 @@ function createApp(options = {}) {
           .map((item) => {
             const parts = item.Key.split("/");
             return {
-              doc_id: parts[1] || item.Key,
-              filename: parts.slice(2).join("/") || item.Key,
+              doc_id: parts[2] || item.Key,
+              filename: parts.slice(3).join("/") || item.Key,
               size_bytes: item.Size,
               last_modified: item.LastModified,
               storage: "s3",
@@ -189,42 +262,43 @@ function createApp(options = {}) {
       }
     }
 
-    return res.json({ reports: localReports });
+    return res.json({ reports: localReportsByDevice.get(deviceId) || [] });
   });
 
   app.get("/api/reports/:docId/chat", async (req, res) => {
-    const safeId = sanitizeDocId(req.params.docId);
-    if (!safeId) {
+    const safeDoc = sanitizeId(req.params.docId);
+    if (!safeDoc) {
       return res.status(400).json({ error: "Invalid document ID." });
     }
     try {
-      const messages = await readChatHistory(safeId);
-      return res.json({ doc_id: safeId, messages });
+      const owned = await verifyDeviceOwnsDoc(req.deviceId, safeDoc);
+      if (!owned) {
+        return res.status(404).json({ error: "Report not found for this device." });
+      }
+      const messages = await readChatHistory(req.deviceId, safeDoc);
+      return res.json({ doc_id: safeDoc, messages });
     } catch (err) {
       return res.status(500).json({ error: `Failed to load chat history: ${err.message}` });
     }
   });
 
   app.get("/api/reports/:docId/pdf", async (req, res) => {
-    const safeId = sanitizeDocId(req.params.docId);
-    if (!safeId) {
+    const safeDoc = sanitizeId(req.params.docId);
+    if (!safeDoc) {
       return res.status(400).json({ error: "Invalid document ID." });
     }
     const disposition = req.query.download === "1" ? "attachment" : "inline";
 
     if (s3Client && s3Bucket) {
       try {
-        const listed = await s3Client.send(
-          new ListObjectsV2Command({ Bucket: s3Bucket, Prefix: `uploads/${safeId}/` })
-        );
-        const pdfObj = (listed.Contents || []).find((o) => o.Key && o.Key.endsWith(".pdf"));
-        if (!pdfObj) {
-          return res.status(404).json({ error: "PDF not found in S3 storage." });
+        const pdfKey = await verifyDeviceOwnsDoc(req.deviceId, safeDoc);
+        if (!pdfKey) {
+          return res.status(404).json({ error: "PDF not found for this device." });
         }
 
-        const filename = path.basename(pdfObj.Key);
+        const filename = path.basename(pdfKey);
         const obj = await s3Client.send(
-          new GetObjectCommand({ Bucket: s3Bucket, Key: pdfObj.Key })
+          new GetObjectCommand({ Bucket: s3Bucket, Key: pdfKey })
         );
         const bytes = await obj.Body.transformToByteArray();
 
@@ -236,9 +310,9 @@ function createApp(options = {}) {
       }
     }
 
-    const localEntry = localPdfBuffers.get(safeId);
+    const localEntry = localPdfBuffers.get(getDeviceKey(req.deviceId, safeDoc));
     if (!localEntry) {
-      return res.status(404).json({ error: "PDF not found in local memory." });
+      return res.status(404).json({ error: "PDF not found for this device." });
     }
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `${disposition}; filename="${localEntry.filename}"`);
@@ -250,9 +324,10 @@ function createApp(options = {}) {
       return res.status(400).json({ error: "Please upload a valid PDF file." });
     }
 
+    const deviceId = req.deviceId;
     const docId = crypto.randomUUID();
     const safeName = path.basename(req.file.originalname).replace(/[^a-zA-Z0-9._-]/g, "_");
-    const s3Key = `uploads/${docId}/${safeName}`;
+    const s3Key = `uploads/${deviceId}/${docId}/${safeName}`;
 
     try {
       if (s3Client && s3Bucket) {
@@ -266,8 +341,11 @@ function createApp(options = {}) {
         );
         metrics.pdfUploadsTotal.inc({ storage: "s3" });
       } else {
-        localPdfBuffers.set(docId, { filename: safeName, buffer: req.file.buffer });
-        if (localPdfBuffers.size > 20) {
+        localPdfBuffers.set(getDeviceKey(deviceId, docId), {
+          filename: safeName,
+          buffer: req.file.buffer,
+        });
+        if (localPdfBuffers.size > 30) {
           const oldestKey = localPdfBuffers.keys().next().value;
           localPdfBuffers.delete(oldestKey);
         }
@@ -275,7 +353,7 @@ function createApp(options = {}) {
       }
 
       const formData = new FormData();
-      formData.append("doc_id", docId);
+      formData.append("doc_id", toRagDocId(deviceId, docId));
       formData.append(
         "file",
         new Blob([req.file.buffer], { type: "application/pdf" }),
@@ -301,8 +379,11 @@ function createApp(options = {}) {
         storage: s3Bucket ? "s3" : "local-memory",
         uploaded_at: new Date().toISOString(),
       };
-      localReports.unshift(reportInfo);
-      if (localReports.length > 20) localReports.pop();
+
+      const deviceList = localReportsByDevice.get(deviceId) || [];
+      deviceList.unshift(reportInfo);
+      if (deviceList.length > 20) deviceList.pop();
+      localReportsByDevice.set(deviceId, deviceList);
 
       return res.json(reportInfo);
     } catch (err) {
@@ -312,7 +393,7 @@ function createApp(options = {}) {
 
   app.post("/api/chat", async (req, res) => {
     const { doc_id: rawDocId, question } = req.body || {};
-    const docId = sanitizeDocId(rawDocId);
+    const docId = sanitizeId(rawDocId);
     const trimmedQuestion = String(question || "").trim();
 
     if (!docId || !trimmedQuestion) {
@@ -320,10 +401,18 @@ function createApp(options = {}) {
     }
 
     try {
+      const owned = await verifyDeviceOwnsDoc(req.deviceId, docId);
+      if (!owned) {
+        return res.status(404).json({ error: "Report not found for this device." });
+      }
+
       const ragRes = await fetchImpl(`${ragServiceUrl}/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ doc_id: docId, question: trimmedQuestion }),
+        body: JSON.stringify({
+          doc_id: toRagDocId(req.deviceId, docId),
+          question: trimmedQuestion,
+        }),
       });
 
       const ragBody = await ragRes.json();
@@ -332,7 +421,7 @@ function createApp(options = {}) {
         return res.status(ragRes.status).json({ error: ragBody.detail || "RAG query failed." });
       }
 
-      const existing = await readChatHistory(docId);
+      const existing = await readChatHistory(req.deviceId, docId);
       const now = new Date().toISOString();
       const updated = [
         ...existing,
@@ -344,7 +433,7 @@ function createApp(options = {}) {
           timestamp: now,
         },
       ];
-      await saveChatHistory(docId, updated);
+      await saveChatHistory(req.deviceId, docId, updated);
 
       metrics.chatQueriesTotal.inc({ status: "success" });
       return res.json(ragBody);

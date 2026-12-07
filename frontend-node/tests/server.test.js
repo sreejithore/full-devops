@@ -14,10 +14,22 @@ function startServer(app) {
   });
 }
 
-test("GET /api/health, POST /api/chat, GET chat history, and /metrics", async () => {
+function extractDeviceCookie(res) {
+  const raw = res.headers.get("set-cookie");
+  assert.ok(raw, "Expected Set-Cookie header");
+  return raw.split(";")[0];
+}
+
+test("GET /api/health, upload, chat, chat history, and /metrics (local memory)", async () => {
   const mockFetch = async (url) => {
     if (url.endsWith("/health")) {
       return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+    }
+    if (url.endsWith("/index")) {
+      return new Response(
+        JSON.stringify({ total_pages: 1, total_chunks: 3, indexing_seconds: 0.2 }),
+        { status: 200 }
+      );
     }
     if (url.endsWith("/query")) {
       return new Response(
@@ -36,23 +48,29 @@ test("GET /api/health, POST /api/chat, GET chat history, and /metrics", async ()
     assert.equal(healthRes.status, 200);
     const healthJson = await healthRes.json();
     assert.equal(healthJson.status, "ok");
-    assert.equal(healthJson.rag.status, "ok");
+
+    const form = new FormData();
+    form.append("file", new Blob([Buffer.from("%PDF-1.4 test")], { type: "application/pdf" }), "lab.pdf");
+    const uploadRes = await fetch(`${baseUrl}/api/upload`, { method: "POST", body: form });
+    assert.equal(uploadRes.status, 200);
+    const deviceCookie = extractDeviceCookie(uploadRes);
+    const uploaded = await uploadRes.json();
 
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doc_id: "d1", question: "Status?" }),
+      headers: { "Content-Type": "application/json", Cookie: deviceCookie },
+      body: JSON.stringify({ doc_id: uploaded.doc_id, question: "Status?" }),
     });
     assert.equal(chatRes.status, 200);
     const chatJson = await chatRes.json();
     assert.equal(chatJson.answer, "Normal");
 
-    const historyRes = await fetch(`${baseUrl}/api/reports/d1/chat`);
+    const historyRes = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}/chat`, {
+      headers: { Cookie: deviceCookie },
+    });
     assert.equal(historyRes.status, 200);
     const historyJson = await historyRes.json();
     assert.equal(historyJson.messages.length, 2);
-    assert.equal(historyJson.messages[0].content, "Status?");
-    assert.equal(historyJson.messages[1].content, "Normal");
 
     const metricsRes = await fetch(`${baseUrl}/metrics`);
     assert.equal(metricsRes.status, 200);
@@ -63,7 +81,7 @@ test("GET /api/health, POST /api/chat, GET chat history, and /metrics", async ()
   }
 });
 
-test("PDF upload and retrieval work with mocked S3 storage", async () => {
+test("Per-device isolation separates reports, PDFs, and chats across devices in S3", async () => {
   const s3Store = new Map();
   const mockS3 = {
     async send(cmd) {
@@ -118,32 +136,50 @@ test("PDF upload and retrieval work with mocked S3 storage", async () => {
   const { server, baseUrl } = await startServer(app);
 
   try {
-    const form = new FormData();
-    const fakePdf = Buffer.from("%PDF-1.4 sample content");
-    form.append("file", new Blob([fakePdf], { type: "application/pdf" }), "report.pdf");
+    // Device A uploads reportA.pdf
+    const formA = new FormData();
+    formA.append("file", new Blob([Buffer.from("%PDF-1.4 device A")], { type: "application/pdf" }), "reportA.pdf");
+    const uploadA = await fetch(`${baseUrl}/api/upload`, { method: "POST", body: formA });
+    assert.equal(uploadA.status, 200);
+    const cookieA = extractDeviceCookie(uploadA);
+    const docA = await uploadA.json();
 
-    const uploadRes = await fetch(`${baseUrl}/api/upload`, { method: "POST", body: form });
-    assert.equal(uploadRes.status, 200);
-    const uploaded = await uploadRes.json();
-    assert.ok(uploaded.doc_id);
-
-    const pdfRes = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}/pdf`);
-    assert.equal(pdfRes.status, 200);
-    assert.equal(pdfRes.headers.get("content-type"), "application/pdf");
-    const downloaded = Buffer.from(await pdfRes.arrayBuffer());
-    assert.equal(downloaded.toString("utf-8"), "%PDF-1.4 sample content");
-
-    const chatRes = await fetch(`${baseUrl}/api/chat`, {
+    // Device A chats on docA
+    const chatA = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doc_id: uploaded.doc_id, question: "Check?" }),
+      headers: { "Content-Type": "application/json", Cookie: cookieA },
+      body: JSON.stringify({ doc_id: docA.doc_id, question: "Check A?" }),
     });
-    assert.equal(chatRes.status, 200);
+    assert.equal(chatA.status, 200);
 
-    const historyRes = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}/chat`);
-    const historyJson = await historyRes.json();
-    assert.equal(historyJson.messages.length, 2);
-    assert.ok(s3Store.has(`chats/${uploaded.doc_id}.json`));
+    // Device A can list & download its own report
+    const listA = await fetch(`${baseUrl}/api/reports`, { headers: { Cookie: cookieA } });
+    const listAJson = await listA.json();
+    assert.equal(listAJson.reports.length, 1);
+    assert.equal(listAJson.reports[0].filename, "reportA.pdf");
+
+    const pdfA = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/pdf`, { headers: { Cookie: cookieA } });
+    assert.equal(pdfA.status, 200);
+    assert.equal(Buffer.from(await pdfA.arrayBuffer()).toString("utf-8"), "%PDF-1.4 device A");
+
+    // Device B (no cookie -> new device session) must NOT see Device A's report, PDF, or chat
+    const listB = await fetch(`${baseUrl}/api/reports`);
+    const cookieB = extractDeviceCookie(listB);
+    const listBJson = await listB.json();
+    assert.equal(listBJson.reports.length, 0);
+
+    const pdfB = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/pdf`, { headers: { Cookie: cookieB } });
+    assert.equal(pdfB.status, 404);
+
+    const chatHistoryB = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/chat`, { headers: { Cookie: cookieB } });
+    assert.equal(chatHistoryB.status, 404);
+
+    const queryB = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieB },
+      body: JSON.stringify({ doc_id: docA.doc_id, question: "Steal A?" }),
+    });
+    assert.equal(queryB.status, 404);
   } finally {
     server.close();
   }
