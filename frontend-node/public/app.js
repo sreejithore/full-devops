@@ -22,7 +22,19 @@ const clearChatBtn = document.getElementById("clearChatBtn");
 let activeDocId = null;
 let activeFilename = "";
 let clearConfirmTimer = null;
+let pendingDeleteDocId = null;
+let deleteConfirmTimer = null;
 const reportMetadataMap = new Map();
+
+const TRASH_ICON_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <polyline points="3 6 5 6 21 6"/>
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+    <path d="M10 11v6"/>
+    <path d="M14 11v6"/>
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+  </svg>
+`;
 
 function escapeHtml(str) {
   return String(str)
@@ -75,9 +87,18 @@ async function refreshReports(autoRestore = false) {
   try {
     const res = await fetch("/api/reports");
     const { reports = [] } = await res.json();
+    resetDeleteConfirmState();
+
     if (!reports.length) {
       reportsList.innerHTML = '<li class="empty-list">No reports uploaded yet.</li>';
+      if (activeDocId) {
+        clearActiveDocumentState();
+      }
       return;
+    }
+
+    if (activeDocId && !reports.some((r) => r.doc_id === activeDocId)) {
+      clearActiveDocumentState();
     }
 
     reportsList.innerHTML = "";
@@ -86,14 +107,29 @@ async function refreshReports(autoRestore = false) {
         reportMetadataMap.set(r.doc_id, { ...reportMetadataMap.get(r.doc_id), ...r });
       }
       const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `report-item ${r.doc_id === activeDocId ? "active" : ""}`;
-      btn.innerHTML = `
+      li.className = `report-item ${r.doc_id === activeDocId ? "active" : ""}`;
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "report-select-btn";
+      selectBtn.innerHTML = `
         <span class="report-name" title="${escapeHtml(r.filename)}">📄 ${escapeHtml(r.filename)}</span>
       `;
-      btn.onclick = () => selectDocument(r.doc_id, r.filename);
-      li.appendChild(btn);
+      selectBtn.onclick = () => selectDocument(r.doc_id, r.filename);
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "report-delete-btn";
+      deleteBtn.title = "Delete report";
+      deleteBtn.setAttribute("aria-label", `Delete ${r.filename}`);
+      deleteBtn.innerHTML = TRASH_ICON_SVG;
+      deleteBtn.onclick = (e) => {
+        e.stopPropagation();
+        handleDeleteReport(r.doc_id, r.filename, deleteBtn, selectBtn);
+      };
+
+      li.appendChild(selectBtn);
+      li.appendChild(deleteBtn);
       reportsList.appendChild(li);
     });
 
@@ -361,6 +397,96 @@ async function submitQuestion(question) {
     questionInput.disabled = false;
     sendBtn.disabled = false;
     questionInput.focus();
+  }
+}
+
+function resetDeleteConfirmState() {
+  if (deleteConfirmTimer) {
+    clearTimeout(deleteConfirmTimer);
+    deleteConfirmTimer = null;
+  }
+  pendingDeleteDocId = null;
+  reportsList.querySelectorAll(".report-delete-btn.confirming").forEach((btn) => {
+    btn.classList.remove("confirming");
+    btn.innerHTML = TRASH_ICON_SVG;
+    btn.title = "Delete report";
+    btn.disabled = false;
+  });
+}
+
+function clearActiveDocumentState() {
+  activeDocId = null;
+  activeFilename = "";
+  resetClearChatState();
+  localStorage.removeItem("medinsight_active_doc_id");
+
+  dropzoneTitle.textContent = "Drop Medical PDF Here";
+  dropzoneTitle.removeAttribute("title");
+  questionInput.value = "";
+  questionInput.disabled = true;
+  questionInput.placeholder = "Upload or select a medical report to ask clinical questions...";
+  sendBtn.disabled = true;
+  quickPrompts.classList.add("hidden");
+
+  activeDocBar.classList.add("hidden");
+  activeDocName.textContent = "-";
+  activeDocMetrics.innerHTML = "";
+  viewPdfLink.href = "#";
+  downloadPdfLink.href = "#";
+  pipelineProgress.classList.add("hidden");
+
+  chatMessages.innerHTML = "";
+  if (welcomeStage) {
+    chatMessages.appendChild(welcomeStage);
+  }
+}
+
+async function handleDeleteReport(docId, filename, deleteBtn, selectBtn) {
+  if (pendingDeleteDocId !== docId) {
+    resetDeleteConfirmState();
+    pendingDeleteDocId = docId;
+    deleteBtn.classList.add("confirming");
+    deleteBtn.textContent = "Delete?";
+    deleteBtn.title = "Click again to confirm deletion";
+    deleteConfirmTimer = setTimeout(resetDeleteConfirmState, 4000);
+    return;
+  }
+
+  clearTimeout(deleteConfirmTimer);
+  deleteConfirmTimer = null;
+  pendingDeleteDocId = null;
+  deleteBtn.disabled = true;
+  if (selectBtn) selectBtn.disabled = true;
+  deleteBtn.textContent = "...";
+
+  try {
+    const res = await fetch(`/api/reports/${encodeURIComponent(docId)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to delete report.");
+    }
+
+    reportMetadataMap.delete(docId);
+    if (docId === activeDocId) {
+      clearActiveDocumentState();
+    }
+
+    uploadStatus.className = "upload-banner";
+    uploadStatus.textContent = `Deleted ${filename}.`;
+    uploadStatus.classList.remove("hidden");
+
+    await refreshReports(false);
+  } catch (err) {
+    uploadStatus.className = "upload-banner error";
+    uploadStatus.textContent = `Delete failed: ${err.message}`;
+    uploadStatus.classList.remove("hidden");
+    deleteBtn.classList.remove("confirming");
+    deleteBtn.innerHTML = TRASH_ICON_SVG;
+    deleteBtn.title = "Delete report";
+    deleteBtn.disabled = false;
+    if (selectBtn) selectBtn.disabled = false;
   }
 }
 

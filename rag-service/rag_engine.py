@@ -315,6 +315,15 @@ class MedInsightRAGEngine:
             return self._cache[doc_id]
         return self._load_index_from_s3(doc_id)
 
+    def delete_document(self, doc_id: str) -> bool:
+        """Remove an indexed document from the in-memory cache and S3 if configured."""
+        existed = self._cache.pop(doc_id, None) is not None
+        if self.s3_bucket and self.s3_client is not None:
+            prefix = f"indexes/{doc_id}"
+            for suffix in ("index.faiss", "embeddings.npy", "metadata.json"):
+                self.s3_client.delete_object(Bucket=self.s3_bucket, Key=f"{prefix}/{suffix}")
+        return existed
+
     def query(self, doc_id: str, question: str, top_k: int = 6) -> dict[str, Any]:
         """Search FAISS for relevant chunks and synthesize an answer with Gemini."""
         doc = self.get_document(doc_id)
