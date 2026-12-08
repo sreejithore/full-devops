@@ -18,6 +18,22 @@ const activeDocMetrics = document.getElementById("activeDocMetrics");
 const viewPdfLink = document.getElementById("viewPdfLink");
 const downloadPdfLink = document.getElementById("downloadPdfLink");
 const clearChatBtn = document.getElementById("clearChatBtn");
+const themeButtons = document.querySelectorAll(".theme-btn");
+
+function applyTheme(theme) {
+  const resolved = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", resolved);
+  localStorage.setItem("medinsight_theme", resolved);
+  themeButtons.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.theme === resolved);
+  });
+}
+
+themeButtons.forEach((btn) => {
+  btn.addEventListener("click", () => applyTheme(btn.dataset.theme));
+});
+
+applyTheme(localStorage.getItem("medinsight_theme") || "dark");
 
 let activeDocId = null;
 let activeFilename = "";

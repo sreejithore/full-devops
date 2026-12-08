@@ -4,6 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MedInsight AI</title>
+  <script>
+    (function () {
+      var saved = localStorage.getItem("medinsight_theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -24,6 +32,10 @@
           </svg>
         </div>
         <span class="brand-name">MedInsight AI</span>
+      </div>
+      <div class="theme-switch" role="group" aria-label="Theme switcher">
+        <button type="button" class="theme-btn" data-theme="dark">Black</button>
+        <button type="button" class="theme-btn" data-theme="light">White</button>
       </div>
     </header>
 
