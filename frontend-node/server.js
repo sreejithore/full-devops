@@ -32,6 +32,13 @@ function createMetricsRegistry() {
     registers: [register],
   });
 
+  const pdfDeletesTotal = new client.Counter({
+    name: "medinsight_node_pdf_deletes_total",
+    help: "Total medical PDFs deleted",
+    labelNames: ["storage"],
+    registers: [register],
+  });
+
   const chatQueriesTotal = new client.Counter({
     name: "medinsight_node_chat_queries_total",
     help: "Total clinical Q&A queries sent to Python RAG service",
@@ -46,7 +53,7 @@ function createMetricsRegistry() {
     registers: [register],
   });
 
-  return { register, httpRequestsTotal, pdfUploadsTotal, chatQueriesTotal, requestDuration };
+  return { register, httpRequestsTotal, pdfUploadsTotal, pdfDeletesTotal, chatQueriesTotal, requestDuration };
 }
 
 function sanitizeId(value) {
@@ -173,6 +180,54 @@ function createApp(options = {}) {
     }
   }
 
+  async function deleteReport(deviceId, docId) {
+    const safeDevice = sanitizeId(deviceId);
+    const safeDoc = sanitizeId(docId);
+    if (!safeDevice || !safeDoc) return;
+
+    localPdfBuffers.delete(getDeviceKey(safeDevice, safeDoc));
+    const deviceList = localReportsByDevice.get(safeDevice) || [];
+    const remaining = deviceList.filter((r) => r.doc_id !== safeDoc);
+    if (remaining.length > 0) {
+      localReportsByDevice.set(safeDevice, remaining);
+    } else {
+      localReportsByDevice.delete(safeDevice);
+    }
+
+    if (s3Client && s3Bucket) {
+      const listed = await s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: s3Bucket,
+          Prefix: `uploads/${safeDevice}/${safeDoc}/`,
+        })
+      );
+      for (const obj of listed.Contents || []) {
+        if (obj.Key) {
+          await s3Client.send(
+            new DeleteObjectCommand({ Bucket: s3Bucket, Key: obj.Key })
+          );
+        }
+      }
+      metrics.pdfDeletesTotal.inc({ storage: "s3" });
+    } else {
+      metrics.pdfDeletesTotal.inc({ storage: "memory" });
+    }
+
+    await deleteChatHistory(safeDevice, safeDoc);
+
+    try {
+      await fetchImpl(
+        `${ragServiceUrl}/documents/${encodeURIComponent(toRagDocId(safeDevice, safeDoc))}`,
+        {
+          method: "DELETE",
+          signal: AbortSignal.timeout(3000),
+        }
+      );
+    } catch {
+      // Best-effort cleanup of RAG service index cache
+    }
+  }
+
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
@@ -280,6 +335,23 @@ function createApp(options = {}) {
     }
 
     return res.json({ reports: localReportsByDevice.get(deviceId) || [] });
+  });
+
+  app.delete("/api/reports/:docId", async (req, res) => {
+    const safeDoc = sanitizeId(req.params.docId);
+    if (!safeDoc) {
+      return res.status(400).json({ error: "Invalid document ID." });
+    }
+    try {
+      const owned = await verifyDeviceOwnsDoc(req.deviceId, safeDoc);
+      if (!owned) {
+        return res.status(404).json({ error: "Report not found for this device." });
+      }
+      await deleteReport(req.deviceId, safeDoc);
+      return res.json({ deleted: true, doc_id: safeDoc });
+    } catch (err) {
+      return res.status(500).json({ error: `Failed to delete report: ${err.message}` });
+    }
   });
 
   app.get("/api/reports/:docId/chat", async (req, res) => {

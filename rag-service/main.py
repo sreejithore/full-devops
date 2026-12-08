@@ -115,3 +115,14 @@ def query_pdf(payload: QueryRequest) -> dict[str, object]:
         RAG_QUERY_DURATION.observe(time.perf_counter() - start)
 
     return result
+
+
+@app.delete("/documents/{doc_id}")
+def delete_document(doc_id: str) -> dict[str, object]:
+    if not doc_id or "/" in doc_id or ".." in doc_id:
+        raise HTTPException(status_code=400, detail="Invalid document ID.")
+    try:
+        was_cached = engine.delete_document(doc_id)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete document index: {exc}") from exc
+    return {"deleted": True, "doc_id": doc_id, "was_cached": was_cached}

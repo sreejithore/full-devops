@@ -91,3 +91,39 @@ def test_health_index_query_and_metrics():
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
     assert "medinsight_rag_chunks_indexed_total" in metrics_res.text
+
+    del_res = client.delete("/documents/test-doc-1")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+    assert del_res.json()["was_cached"] is True
+
+    q_after_del = client.post(
+        "/query",
+        json={"doc_id": "test-doc-1", "question": "What is the hemoglobin level?"},
+    )
+    assert q_after_del.status_code == 404
+
+    del_again = client.delete("/documents/test-doc-1")
+    assert del_again.status_code == 200
+    assert del_again.json()["was_cached"] is False
+
+
+def test_delete_document_cleans_s3_index(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
+    deleted_keys = []
+
+    class FakeS3:
+        def delete_object(self, Bucket, Key):
+            deleted_keys.append((Bucket, Key))
+
+    eng = MedInsightRAGEngine(
+        embed_model=FakeEmbedder(),
+        gemini_client=FakeGeminiClient(),
+        s3_client=FakeS3(),
+    )
+    eng.delete_document("dev1_doc1")
+    assert deleted_keys == [
+        ("test-bucket", "indexes/dev1_doc1/index.faiss"),
+        ("test-bucket", "indexes/dev1_doc1/embeddings.npy"),
+        ("test-bucket", "indexes/dev1_doc1/metadata.json"),
+    ]

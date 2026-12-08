@@ -20,8 +20,9 @@ function extractDeviceCookie(res) {
   return raw.split(";")[0];
 }
 
-test("GET /api/health, upload, chat, chat history, and /metrics (local memory)", async () => {
-  const mockFetch = async (url) => {
+test("GET /api/health, upload, chat, chat history, delete report, and /metrics (local memory)", async () => {
+  const deletedRagIds = [];
+  const mockFetch = async (url, init = {}) => {
     if (url.endsWith("/health")) {
       return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
     }
@@ -36,6 +37,10 @@ test("GET /api/health, upload, chat, chat history, and /metrics (local memory)",
         JSON.stringify({ answer: "Normal", sources: [{ page: 1, snippet: "Normal" }] }),
         { status: 200 }
       );
+    }
+    if (url.includes("/documents/") && init.method === "DELETE") {
+      deletedRagIds.push(url.split("/documents/")[1]);
+      return new Response(JSON.stringify({ deleted: true }), { status: 200 });
     }
     return new Response("Not found", { status: 404 });
   };
@@ -72,10 +77,36 @@ test("GET /api/health, upload, chat, chat history, and /metrics (local memory)",
     const historyJson = await historyRes.json();
     assert.equal(historyJson.messages.length, 2);
 
+    const deleteRes = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}`, {
+      method: "DELETE",
+      headers: { Cookie: deviceCookie },
+    });
+    assert.equal(deleteRes.status, 200);
+    const deleteJson = await deleteRes.json();
+    assert.equal(deleteJson.deleted, true);
+    assert.equal(deletedRagIds.length, 1);
+
+    const listAfterDelete = await fetch(`${baseUrl}/api/reports`, {
+      headers: { Cookie: deviceCookie },
+    });
+    assert.equal(listAfterDelete.status, 200);
+    assert.equal((await listAfterDelete.json()).reports.length, 0);
+
+    const pdfAfterDelete = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}/pdf`, {
+      headers: { Cookie: deviceCookie },
+    });
+    assert.equal(pdfAfterDelete.status, 404);
+
+    const chatAfterDelete = await fetch(`${baseUrl}/api/reports/${uploaded.doc_id}/chat`, {
+      headers: { Cookie: deviceCookie },
+    });
+    assert.equal(chatAfterDelete.status, 404);
+
     const metricsRes = await fetch(`${baseUrl}/metrics`);
     assert.equal(metricsRes.status, 200);
     const metricsText = await metricsRes.text();
     assert.match(metricsText, /medinsight_node_chat_queries_total/);
+    assert.match(metricsText, /medinsight_node_pdf_deletes_total/);
   } finally {
     server.close();
   }
@@ -212,6 +243,32 @@ test("Per-device isolation separates reports, PDFs, and chats across devices in 
       headers: { Cookie: cookieA },
     });
     assert.equal(pdfAfterDel.status, 200);
+
+    // Device B cannot delete Device A's PDF report
+    const delReportB = await fetch(`${baseUrl}/api/reports/${docA.doc_id}`, {
+      method: "DELETE",
+      headers: { Cookie: cookieB },
+    });
+    assert.equal(delReportB.status, 404);
+
+    // Device A can delete its own PDF report (removes PDF & chat from S3)
+    const delReportA = await fetch(`${baseUrl}/api/reports/${docA.doc_id}`, {
+      method: "DELETE",
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(delReportA.status, 200);
+    const delReportAJson = await delReportA.json();
+    assert.equal(delReportAJson.deleted, true);
+    assert.equal(delReportAJson.doc_id, docA.doc_id);
+
+    const listAfterDelA = await fetch(`${baseUrl}/api/reports`, { headers: { Cookie: cookieA } });
+    assert.equal((await listAfterDelA.json()).reports.length, 0);
+
+    const pdfAfterDelA = await fetch(`${baseUrl}/api/reports/${docA.doc_id}/pdf`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(pdfAfterDelA.status, 404);
+    assert.equal(s3Store.size, 0);
   } finally {
     server.close();
   }
